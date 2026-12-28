@@ -1,0 +1,10 @@
+# Entorno y archivos temporales
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Trabajo personal: imágenes, zonas y resultados. No deben terminar publicados.
+/zonas/
+/salida/
+/proyectos/
+/PROMPT_PARA_CLAUDE.txt

@@ -1,0 +1,10 @@
+{
+  "peso_maximo_mb": 5.0,
+  "peso_objetivo_mb": 4.8,
+  "fps_permitidos": [10, 20, 25, 50],
+  "expositores": {
+    "workshop": { "nombre": "Workshop", "anchos": [150, 150, 150, 150, 150], "separacion": 5 },
+    "ilustraciones": { "nombre": "Ilustraciones", "anchos": [506, 100], "separacion": 5 },
+    "destacada": { "nombre": "Ilustración destacada", "anchos": [630], "separacion": 0 }
+  }
+}

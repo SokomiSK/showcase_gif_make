@@ -1,0 +1,42 @@
+# Showcase GIFs Maker
+
+Anima una ilustración para que respire y parpadee, y la prepara para los expositores de tu perfil de Steam.
+
+En Windows, abre **Iniciar.cmd** con doble clic. También puedes abrir PowerShell en esta carpeta y ejecutar `.\.venv\Scripts\python.exe -m steamshowcase`.
+
+## Animar tu propia imagen
+
+1. En **Respiración**, pulsa **Abrir imagen** y elige un PNG o JPG.
+2. Traza tres líneas a pulso sobre la cara, arrastrando el mouse: una justo por encima de los ojos, otra justo por debajo y la última de la frente al mentón. Con ellas el programa ubica la cara y los ojos, separa al personaje del fondo y decide qué se mueve. No hace falta ser preciso: puedes arrastrar las puntas para corregirlas, o pulsar otra vez **Marcar la cara** para repetirlas. Si hay varios personajes, traza las líneas en el que se va a mover. Si un ojo está tapado por el pelo, bórralo en **Parpadeo → Borrar ojo**.
+3. Revisa la selección del personaje. Con el pincel o el polígono puedes agregar lo que falte o quitar lo que sobre: lo que agregues también se mueve. **Seleccionar de nuevo** repite la búsqueda sin tus retoques. Puedes deshacer con **Ctrl+Z**.
+4. En **General**, elige un preajuste: **Sutil**, **Normal**, **Marcado** o **Natural**. Con los controles de abajo subes o bajas la respiración, la cabeza y el pelo. Con **Guardar** y **Abrir** reutilizas tus ajustes en otras imágenes.
+5. Para el parpadeo, abre **Parpadeo**, pulsa **Color de piel** y haz clic en la piel que quieres copiar; sirve para los dos ojos, y puedes elegir otro color en cada uno. Con **Marcar ojo** se ven los puntos de cada párpado y se arrastran para corregirlos. Si un ojo quedó mal marcado, pulsa **Borrar ojo** y márcalo con cuatro clics: una esquina, la otra, la pestaña de arriba y el borde de abajo.
+6. Pulsa **Ver animación** y después **Enviar a Dividir y exportar**. Para un solo GIF, elige **Ilustración destacada** y pulsa **Exportar** o **Ajustar al límite**. Si sigues editando, vuelve a enviar la animación antes de exportar.
+
+El **proyecto** guarda los ajustes, las zonas y la referencia a tu imagen. El **preajuste** guarda el movimiento para reutilizarlo con otros dibujos. También encontrarás una copia en [preajustes/Natural.json](preajustes/Natural.json).
+
+## Archivos y funcionamiento local
+
+- `salida/exportaciones/` agrupa las piezas por expositor. Si eliges otra carpeta, se respeta esa ubicación.
+- `zonas/` se crea al guardar correcciones para una imagen.
+- El programa funciona sin internet ni cuentas. Usa reglas de color y contornos propias, sin modelos ni detectores de terceros. Las marcas que propone son aproximadas, especialmente con fondos complejos.
+- El iniciador no descarga ni instala nada: usa el entorno local `.venv` y FFmpeg. Para prepararlos la primera vez, instala Python 3.14, coloca `ffmpeg.exe` y `ffprobe.exe` en `bin/` o en el PATH, y ejecuta en esta carpeta:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Para exportar un proyecto guardado directamente desde PowerShell, ejecuta
+
+```powershell
+.\.venv\Scripts\python.exe -m steamshowcase export proyectos\mi_proyecto.json --out salida\exportaciones --ajustar
+```
+
+## Licencia
+
+Copyright (C) 2026 SokomiSK
+
+Este programa es software libre: puedes usarlo, modificarlo y compartirlo según la [GNU Affero General Public License, versión 3](LICENSE). Si distribuyes una copia o una versión modificada, tienes que entregar también su código con la misma licencia. Se ofrece sin ninguna garantía.
+
+Este es un proyecto independiente, sin relación con Valve ni respaldo suyo. Steam es una marca de Valve Corporation. Usa solo imágenes que tengas derecho a publicar.

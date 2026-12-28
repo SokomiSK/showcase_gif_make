@@ -1,0 +1,46 @@
+{
+ "preajuste": 1,
+ "duracion": 2.7,
+ "fps": 20,
+ "parpadeo_dura": 0.64,
+ "parpadeo_momento": 1.05,
+ "natural": true,
+ "general": {
+  "respiracion": 1.0,
+  "cabeza": 1.0,
+  "pelo": 1.0,
+  "parpadeo": 1.0
+ },
+ "capas": [
+  {
+   "clave": "torso",
+   "tipo": "sube",
+   "fuerza": 4.8,
+   "retraso": 0.39
+  },
+  {
+   "clave": "piernas",
+   "tipo": "balanceo",
+   "fuerza": 0.3,
+   "retraso": 0.39
+  },
+  {
+   "clave": "cabeza",
+   "tipo": "giro",
+   "fuerza": 0.35,
+   "retraso": 0.42
+  },
+  {
+   "clave": "pelo",
+   "tipo": "pelo",
+   "fuerza": 2.2,
+   "retraso": 0.45
+  },
+  {
+   "clave": "mechones",
+   "tipo": "pelo",
+   "fuerza": 1.0,
+   "retraso": 0.43
+  }
+ ]
+}
