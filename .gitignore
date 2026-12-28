@@ -1,5 +1,6 @@
 # Entorno y archivos temporales
 .venv/
+/bin/
 __pycache__/
 .pytest_cache/
 

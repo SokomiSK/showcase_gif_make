@@ -215,6 +215,8 @@ def test_cli_errores_simples(tmp_path, capsys):
 def test_falta_ffmpeg_explica_como_instalar(monkeypatch, tmp_path):
     ffmpeg.buscar.cache_clear()
     monkeypatch.setattr(ffmpeg.shutil, "which", lambda _: None)
+    # El instalador deja FFmpeg en bin/, así que la prueba busca en otra carpeta.
+    monkeypatch.setattr(ffmpeg, "__file__", str(tmp_path / "a" / "b" / "ffmpeg.py"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     with pytest.raises(ErrorShowcase, match="ffmpeg.exe"):
         ffmpeg.buscar("ffmpeg")

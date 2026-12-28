@@ -2,7 +2,38 @@
 
 Anima una ilustración para que respire y parpadee, y la prepara para los expositores de tu perfil de Steam.
 
-En Windows, abre **Iniciar.cmd** con doble clic. También puedes abrir PowerShell en esta carpeta y ejecutar `.\.venv\Scripts\python.exe -m steamshowcase`.
+## Instalar y abrir
+
+Necesitas Windows 10 u 11 de 64 bits, alrededor de 1 GB libre e internet la primera vez.
+
+1. En la página del proyecto en GitHub, pulsa **Code → Download ZIP**.
+2. Haz clic derecho en el ZIP y elige **Extraer todo**. No lo abras desde dentro del ZIP.
+3. En la carpeta extraída, abre **Iniciar.cmd** con doble clic.
+4. La primera vez te muestra qué falta y pregunta si quieres instalarlo. Escribe **S** y pulsa Enter. Puede tardar varios minutos según tu conexión; al terminar, el programa se abre solo.
+
+Las siguientes veces, **Iniciar.cmd** abre el programa directamente, sin descargar nada.
+
+Se instala solo lo que no tengas:
+
+| Qué | De dónde | Dónde queda |
+| --- | --- | --- |
+| Python 3.14 | python.org, mediante winget | En tu usuario de Windows |
+| PySide6, OpenCV, NumPy y pytest | PyPI | `.venv/`, en esta carpeta |
+| FFmpeg | [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) | `bin/`, en esta carpeta |
+
+Para desinstalarlo, borra la carpeta, guardando antes lo que quieras conservar de `salida/` y `zonas/`. Python se quita aparte, desde la configuración de Windows.
+
+### Si algo falla
+
+- **Windows avisa que protegió tu PC:** aparece con archivos descargados que no tienen firma digital, y este no la tiene. Puedes leer `Iniciar.cmd` e `instalar.ps1` con el Bloc de notas antes de decidir si lo ejecutas.
+- **Se cortó la descarga:** abre **Iniciar.cmd** otra vez; continúa con lo que falte.
+- **No se encontró winget:** instala Python 3.14 de 64 bits desde [python.org](https://www.python.org/downloads/) y vuelve a abrir **Iniciar.cmd**.
+- **Prefieres hacerlo a mano:** instala Python 3.14, coloca `ffmpeg.exe` y `ffprobe.exe` en `bin/` o en el PATH, y ejecuta en PowerShell, dentro de esta carpeta:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 ## Animar tu propia imagen
 
@@ -19,13 +50,7 @@ El **proyecto** guarda los ajustes, las zonas y la referencia a tu imagen. El **
 
 - `salida/exportaciones/` agrupa las piezas por expositor. Si eliges otra carpeta, se respeta esa ubicación.
 - `zonas/` se crea al guardar correcciones para una imagen.
-- El programa funciona sin internet ni cuentas. Usa reglas de color y contornos propias, sin modelos ni detectores de terceros. Las marcas que propone son aproximadas, especialmente con fondos complejos.
-- El iniciador no descarga ni instala nada: usa el entorno local `.venv` y FFmpeg. Para prepararlos la primera vez, instala Python 3.14, coloca `ffmpeg.exe` y `ffprobe.exe` en `bin/` o en el PATH, y ejecuta en esta carpeta:
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
+- Una vez instalado, el programa funciona sin internet ni cuentas. Usa reglas de color y contornos propias, sin modelos ni detectores de terceros. Las marcas que propone son aproximadas, especialmente con fondos complejos.
 
 Para exportar un proyecto guardado directamente desde PowerShell, ejecuta
 

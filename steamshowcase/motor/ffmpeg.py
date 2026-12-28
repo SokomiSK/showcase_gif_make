@@ -10,7 +10,7 @@ from .errores import Cancelado, ErrorShowcase
 
 AYUDA_INSTALACION = (
     "No se encontró FFmpeg, que hace falta para leer video y crear los GIF.\n"
-    "Copia ffmpeg.exe y ffprobe.exe en la carpeta bin del proyecto o agrégalos al PATH."
+    "Abre Iniciar.cmd para instalarlo, o copia ffmpeg.exe y ffprobe.exe en la carpeta bin del proyecto o agrégalos al PATH."
 )
 
 
