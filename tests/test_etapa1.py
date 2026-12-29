@@ -10,7 +10,7 @@ from steamshowcase.cli import main
 from steamshowcase.motor import equipo, ffmpeg
 from steamshowcase.motor.config import cargar_config
 from steamshowcase.motor.errores import Cancelado, ErrorShowcase, NecesitaPermiso
-from steamshowcase.motor.exportar import Ajustes, _pasos, exportar, guardar_png, remuestrear
+from steamshowcase.motor.exportar import TOLERANCIAS, Ajustes, _pasos, alisar, asentar, exportar, guardar_png, remuestrear
 from steamshowcase.motor.inspeccion import inspeccionar
 from steamshowcase.motor.medios import Clip, cargar, elegir_fps, leer_imagen
 from steamshowcase.motor.paleta import Paletas
@@ -68,7 +68,7 @@ def test_ajustar_avisa_si_es_imposible(tmp_path):
     config = replace(CONFIG, peso_objetivo=2000, peso_maximo=2100)
     with pytest.raises(ErrorShowcase, match="Acorta"):
         exportar([animacion(cantidad=4, ruido=12)], DESTACADA, tmp_path, "a", config, ajustar=True,
-                 permitir_menos=True)
+                 elegir=lambda opciones: pytest.fail("no hay nada para elegir"))
 
 
 def test_no_baja_de_128_colores_sin_permiso(tmp_path):
@@ -235,3 +235,65 @@ def test_avisa_si_no_alcanza_la_memoria(monkeypatch):
     equipo.exigir_memoria(400_000_000, "")
     with pytest.raises(ErrorShowcase, match="Cierra otros programas"):
         equipo.exigir_memoria(900_000_000, "")
+
+
+def test_una_imagen_que_no_cabe_en_memoria_avisa_antes_de_agrandarla(monkeypatch, tmp_path):
+    guardar_png(np.full((400, 400, 4), 200, np.uint8), tmp_path / "a.png")
+    monkeypatch.setattr(equipo, "memoria_libre", lambda: 50_000_000)
+    assert cargar(tmp_path / "a.png", CONFIG.fps_permitidos, 630).ancho == 630
+    with pytest.raises(ErrorShowcase, match="zoom"):
+        cargar(tmp_path / "a.png", CONFIG.fps_permitidos, 3000)
+
+
+# --- Elegir antes de bajar la calidad ---
+
+def pesado(carpeta):
+    """Un clip con ruido leve que cambia en cada cuadro, y un peso en el que no entra con la calidad normal."""
+    ruido = np.random.default_rng(3).integers(-5, 6, (20, 80, 630, 1))
+    cuadros = np.repeat(animacion(alto=80, cantidad=1).fotogramas, 20, 0)
+    cuadros[..., :3] = np.clip(cuadros[..., :3].astype(int) + ruido, 0, 255)
+    clip = Clip(cuadros, 20)
+    pesa = exportar([clip], DESTACADA, carpeta / "entero", "a", CONFIG).piezas[0].peso
+    return clip, replace(CONFIG, peso_objetivo=int(pesa * 0.3), peso_maximo=int(pesa * 0.32))
+
+
+def test_asentar_no_acumula_diferencia():
+    rampa = np.repeat(np.arange(0, 120, 3, np.uint8), 5 * 6 * 3).reshape(40, 5, 6, 3)
+    copia = rampa.copy()
+    nueva = asentar(rampa, 8)
+    assert np.array_equal(rampa, copia)  # el original se usa después con otros ajustes
+    assert np.abs(nueva.astype(int) - rampa).max() <= 8
+    assert 0 < len(np.unique(nueva)) < 40
+
+
+def test_alisar_quita_el_grano_y_deja_las_lineas():
+    base = np.full((1, 60, 60, 3), 128, np.uint8)
+    base[:, :, 30:33] = 10
+    grano = (base.astype(int) + np.random.default_rng(1).integers(-6, 7, base.shape)).clip(0, 255).astype(np.uint8)
+    lisa = alisar(grano).astype(int)
+    assert lisa[0, :, 5:25].std() < 0.7 * grano[0, :, 5:25].std() and abs(lisa[0, :, 31] - 10).max() < 12
+
+
+def test_para_bajar_la_calidad_se_elige_entre_las_salidas(tmp_path):
+    clip, config = pesado(tmp_path)
+    with pytest.raises(NecesitaPermiso):
+        exportar([clip], DESTACADA, tmp_path / "b", "b", config, ajustar=True)
+    vistas = []
+
+    def elegir(n):
+        def responder(opciones):
+            vistas.append(opciones)
+            assert all(r.is_file() for o in opciones for r in o.rutas)  # se pueden ver antes de elegir
+            return None if n is None else opciones[n]
+        return responder
+
+    for n in (0, 1):
+        informe = exportar([clip], DESTACADA, tmp_path / str(n), "c", config, ajustar=True, elegir=elegir(n))
+        assert informe.ajustes == vistas[-1][n].ajustes and informe.cambios and not informe.problemas
+        assert informe.piezas[0].peso == vistas[-1][n].peso <= config.peso_objetivo
+    suave, menos = vistas[0]
+    assert suave.ajustes in [Ajustes(20, tolerancia=t) for t in TOLERANCIAS]
+    assert not menos.ajustes.tolerancia and (menos.ajustes.fps < 20 or menos.ajustes.colores < 128)
+    with pytest.raises(ErrorShowcase, match="No se guardó nada"):
+        exportar([clip], DESTACADA, tmp_path / "nada", "c", config, ajustar=True, elegir=elegir(None))
+    assert not (tmp_path / "nada").exists()

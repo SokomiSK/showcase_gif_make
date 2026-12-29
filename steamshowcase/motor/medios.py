@@ -92,6 +92,7 @@ def cargar(ruta, permitidos: tuple[int, ...], ancho: int | None = None,
         imagen = leer_imagen(ruta)
         if ancho:
             alto = alto_proporcional(imagen.shape[1], imagen.shape[0], ancho)
+            exigir_memoria(40 * ancho * alto, " o reduce el zoom")
             imagen = escalar(imagen, ancho, alto)
         return Clip(imagen[None], fps or permitidos[-1])
     return _cargar_video(ruta, permitidos, ancho, fps, cancelado)

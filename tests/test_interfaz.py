@@ -10,10 +10,13 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
+from steamshowcase.interfaz import pestana_dividir
 from steamshowcase.interfaz.app import Ventana
+from steamshowcase.interfaz.comparar import Comparacion
 from steamshowcase.motor.config import cargar_config
 from steamshowcase.motor.exportar import guardar_png
 from steamshowcase.motor.parpadeo import Ojo, ojo_de_marcas
+from test_etapa1 import pesado
 
 
 @pytest.fixture
@@ -203,7 +206,9 @@ def test_el_parpadeo_usa_el_color_que_se_elige(respirar):
     assert not respirar.estado.ojos[0].completo and "Falta el color" in respirar.estado_ojo.text()
     respirar.herramientas["piel"].click()
     clic(respirar.vista, 0.5, 0.5)
-    assert respirar.estado.ojos[0] == Ojo(*puntos, (200, 120, 90))
+    ojo = respirar.estado.ojos[0]
+    assert replace(ojo, tonos=()) == Ojo(*puntos, (200, 120, 90))
+    assert [t[2:] for t in ojo.tonos] == [(200, 120, 90)]
     assert respirar.estado.movimiento.parpadeo and respirar.estado_ojo.text().startswith("Listo.")
 
 
@@ -240,3 +245,129 @@ def test_la_version_light_no_tiene_capas(respirar):
     paginas = [respirar.paginas.tabText(i) for i in range(respirar.paginas.count())]
     assert paginas == ["Pintar", "General", "Parpadeo"]
     assert not any("capa" in b.text().lower() for b in respirar.findChildren(QPushButton))
+
+
+def test_sumar_tonos_se_mezcla_con_el_color_elegido(respirar):
+    respirar._cambiar_ojo(ojo_de_marcas((0.4, 0.3), (0.6, 0.3), (0.5, 0.26), (0.5, 0.33)))
+    respirar.herramientas["piel"].click()
+    clic(respirar.vista, 0.4, 0.5)
+    respirar.herramientas["tono"].click()
+    assert "Con dos o más tonos" in respirar.estado_ojo.text() and respirar.vista.ver_tonos
+    clic(respirar.vista, 0.6, 0.5)
+    ojo = respirar.estado.ojos[0]
+    assert len(ojo.tonos) == 2 and ojo.piel == (200, 120, 90) and respirar.estado_ojo.text().startswith("Listo.")
+    # Arrastrar un punto o afinar la línea no pierde los colores.
+    respirar.vista.ojos = respirar.estado.ojos
+    respirar.vista._agarrado = ojo, ojo.abierto[2]
+    respirar.vista._arrastrar(QPointF(0.5, 0.2))
+    assert respirar.vista.ojos[0].tonos == ojo.tonos and respirar.vista.ojos[0].abierto[2] == (0.5, 0.2)
+    respirar.vista._agarrado, respirar.vista.ojos = None, respirar.estado.ojos
+    respirar.controles_ojo["trazo"][0].setValue(10)
+    assert respirar.estado.ojos[0] == replace(ojo, trazo=0.5) and respirar.estado.ojos[1].trazo == 1
+    # Elegir el color otra vez empieza de nuevo con uno solo.
+    respirar.herramientas["piel"].click()
+    clic(respirar.vista, 0.5, 0.5)
+    assert len(respirar.estado.ojos[0].tonos) == 1
+    respirar.deshacer.click()
+    assert len(respirar.estado.ojos[0].tonos) == 2
+
+
+def test_corregir_un_ojo_no_prepara_todo_de_nuevo(respirar):
+    respirar._cambiar_ojo(ojo_de_marcas((0.4, 0.3), (0.6, 0.3), (0.5, 0.26), (0.5, 0.33), (200, 120, 90)))
+    respirar.animacion.click()
+    esperar(respirar)
+    animador, parpados = respirar._animador, respirar._animador._parpados
+    respirar.controles_ojo["trazo"][0].setValue(10)
+    assert respirar.tarea is None and respirar._animador is animador and animador._parpados is not parpados
+    menos = respirar.estado.zonas["personaje"].copy()
+    menos[250:] = 0
+    respirar._pintar("personaje", menos)  # la selección sí obliga
+    esperar(respirar)
+    assert respirar._animador is not animador
+
+
+def test_exportar_usa_lo_ultimo_editado(respirar, pestana, tmp_path):
+    respirar.controles["duracion"][0].setValue(5)  # 1 segundo
+    respirar.boton_enviar.click()
+    esperar(respirar)
+    esperar(pestana)
+    pestana.exportar.click()
+    esperar(pestana)
+    antes, final = respirar.estado, pestana._final
+    assert final[0][0][1] is antes
+    pestana.exportar.click()
+    esperar(pestana)
+    assert pestana._final is final  # sin cambios no se dibuja otra vez
+    respirar.controles_general["respiracion"][0].setValue(40)
+    pestana.exportar.click()
+    esperar(pestana)
+    assert "Guardado" in pestana.resultado.text(), pestana.resultado.text()
+    assert pestana._final[0][0][1] is respirar.estado is not antes
+    assert not np.array_equal(pestana._final[1].fotogramas, final[1].fotogramas)
+    # Con otra imagen abierta en Respiración, se exporta la que se envió.
+    ultimo = respirar.estado
+    guardar_png(np.full((100, 100, 4), 200, np.uint8), tmp_path / "otra.png")
+    respirar.abrir_archivo(tmp_path / "otra.png")
+    esperar(respirar)
+    pestana.exportar.click()
+    esperar(pestana)
+    assert pestana._final[0][0][1] is antes and ultimo is not antes
+
+
+def test_quitar_huecos_y_ajustar_el_borde(respirar, tmp_path):
+    imagen = np.full((300, 300, 4), 255, np.uint8)
+    imagen[50:280, 60:240, :3] = (200, 60, 40)
+    imagen[100:160, 80:120, :3] = 255
+    guardar_png(imagen, tmp_path / "liso.png")
+    respirar.abrir_archivo(tmp_path / "liso.png")
+    esperar(respirar)
+    antes = respirar.estado.zonas["personaje"]
+    assert antes[130, 100]
+    retocada = antes.copy()
+    retocada[:30, :30] = 255  # un retoque que no toca los huecos
+    respirar._pintar("personaje", retocada)
+    respirar.huecos.click()
+    ahora = respirar.estado.zonas
+    assert not ahora["personaje"][130, 100] and not ahora["torso"][130, 100] and ahora["personaje"][10, 10]
+    respirar.huecos.click()
+    assert "No se encontraron huecos" in respirar.resultado.text()
+    respirar.deshacer.click()
+    respirar.deshacer.click()
+    assert np.array_equal(respirar.estado.zonas["personaje"], antes)
+    gorda = antes.copy()
+    gorda[47:283, 57:243] = 255  # solo corrige cerca del borde: lo lejano se respeta
+    respirar._pintar("personaje", gorda)
+    respirar.afinar.click()
+    esperar(respirar)
+    fina = respirar.estado.zonas["personaje"]
+    assert (fina != antes).sum() < 0.3 * (gorda != antes).sum()
+
+
+@pytest.mark.parametrize("elige", [0, 1, None])
+def test_la_ventana_compara_antes_de_guardar(pestana, tmp_path, monkeypatch, elige):
+    clip, config = pesado(tmp_path)
+    pestana.abrir_archivo(tmp_path / "entero" / "a.gif")
+    esperar(pestana)
+    pestana.expositor.setCurrentIndex(pestana.expositor.findData("destacada"))
+    pestana.config = config
+    # Al exportar se usa el clip original: un GIF ya reducido a 256 colores casi no baja con la tolerancia.
+    monkeypatch.setattr(pestana_dividir, "cargar", lambda *_: clip)
+    vistas = []
+
+    def responder(ventana):
+        assert all(a.isValid() and a.frameCount() > 1 for a, _ in ventana._animaciones)
+        ventana.real.setChecked(True)
+        assert all(a.scaledSize() == medida for a, medida in ventana._animaciones)
+        vistas.append(len(ventana.botones))
+        ventana.reject() if elige is None else ventana.botones[elige].click()
+
+    monkeypatch.setattr(Comparacion, "exec", responder)
+    pestana.ajustar.click()
+    esperar(pestana)
+    assert vistas == [2]
+    guardados = list((tmp_path / "salida").glob("*.gif"))
+    if elige is None:
+        assert not guardados and "No se guardó nada" in pestana.resultado.text()
+    else:
+        assert len(guardados) == 1 and guardados[0].stat().st_size <= config.peso_objetivo
+        assert ("muy leves" in pestana.resultado.text()) == (elige == 0)

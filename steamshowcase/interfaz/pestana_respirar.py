@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 from ..motor.config import Config
 from ..motor.errores import ErrorShowcase
 from ..motor.caras import Cara, cara_de_lineas
+from ..motor.mascara import afinar_borde, huecos_del_fondo
 from ..motor.medios import IMAGENES, escalar, leer_imagen
 from ..motor.parpadeo import Ojo, ojo_de_marcas
 from ..motor import proyecto
@@ -21,6 +22,7 @@ from ..motor.zonas import CARA, ancho_de_cara, cara_de_zona, corregir, proponer
 from .base import PestanaBase, desplazable, fila, grupo, nota, principal
 from .lienzo import Lienzo
 
+DE_OJOS = ("ojo", "piel", "tono")  # herramientas de la página «Parpadeo»
 LADO_EDICION = 1200  # las máscaras se pintan sobre una copia de este tamaño como máximo
 PIXELES_ENVIO = 500_000  # la que se manda a Dividir para encuadrar; al exportar se dibuja de nuevo
 PIXELES_VISTA = 230_000  # tamaño de la animación en pantalla, para que vaya fluida
@@ -33,13 +35,14 @@ def _proponer_estado(imagen: np.ndarray, cara: Cara | None, estado: AjustesRespi
     ojos = estado.ojos
     if cara and cara.ojos:
         # El color de piel lo elige la persona: se conserva aunque el ojo se ubique de nuevo.
-        ojos = tuple(replace(nuevo, piel=viejo.piel) for nuevo, viejo in zip((*cara.ojos, Ojo()), ojos))
+        ojos = tuple(replace(viejo, abierto=nuevo.abierto, cerrado=nuevo.cerrado)
+                     for nuevo, viejo in zip((*cara.ojos, Ojo()), ojos))
     movimiento = replace(estado.movimiento, parpadeo=any(o.completo for o in ojos))
     return AjustesRespirar(movimiento, proponer(imagen, cara, figura), ojos)
 
 
 class PestanaRespirar(PestanaBase):
-    enviar = Signal(object, str, object, object, object)  # clip, nombre, medidas, fuente y ojos
+    enviar = Signal(object, str, object, object)  # clip, nombre, medidas y fuente
 
     def __init__(self, config: Config):
         super().__init__(AjustesRespirar())
@@ -49,7 +52,8 @@ class PestanaRespirar(PestanaBase):
         self._animador: Animador | None = None
         self._propuesto = None  # último estado guardado para esta imagen
         self._figura = None  # la silueta que propuso el programa; si la del estado es otra, se corrigió a mano
-        self._preparado = None  # zonas y ojos con los que se hizo el animador
+        self._preparado = None  # zonas con las que se hizo el animador
+        self._ojos_puestos = None  # ojos que tiene ahora
         self._crear_controles()
         self._elegir_herramienta("pincel")
         self._mostrar_estado()
@@ -76,7 +80,7 @@ class PestanaRespirar(PestanaBase):
         self.herramientas = {}
         self._grupo_herramientas = QButtonGroup(self)
         for clave, texto in (("pincel", "Pincel"), ("poligono", "Polígono"), ("ojo", "Marcar ojo"),
-                             ("piel", "Color de piel"), ("lineas", "Marcar la cara")):
+                             ("piel", "Color de piel"), ("tono", "Sumar tono"), ("lineas", "Marcar la cara")):
             boton = QPushButton(texto, checkable=True)
             boton.clicked.connect(lambda _, c=clave: self._pulsar_herramienta(c))
             self._grupo_herramientas.addButton(boton)
@@ -101,6 +105,14 @@ class PestanaRespirar(PestanaBase):
         pintar.addRow("Tamaño", self.pincel)
         pintar.addRow(self.quitar)
         pintar.addRow(self.vaciar)
+        self.huecos = QPushButton("Quitar huecos")
+        self.huecos.setToolTip("Sobre un fondo blanco o de un solo color, deja fuera los huecos entre un brazo y el cuerpo. "
+                               "Si también quita ropa del mismo color, deshazlo y usa el pincel.")
+        self.huecos.clicked.connect(self._quitar_huecos)
+        self.afinar = QPushButton("Ajustar borde")
+        self.afinar.setToolTip("Acerca el borde de la selección al del dibujo. Lo de adentro y lo de afuera no cambia.")
+        self.afinar.clicked.connect(self._afinar)
+        pintar.addRow(fila(self.huecos, self.afinar))
         pintar.addRow(nota("Rueda para acercar, botón derecho para mover la vista."))
 
         self.preajuste = QComboBox()
@@ -146,9 +158,14 @@ class PestanaRespirar(PestanaBase):
         parpadeo.addRow(fila(self.ojo, self.borrar_ojo))
         self.herramientas["ojo"].setToolTip("Cuatro clics marcan el ojo. Después puedes arrastrar cada punto.")
         self.herramientas["piel"].setToolTip("Haz clic en la imagen sobre la piel que quieres copiar en el párpado de este ojo. "
-                                             "Si al otro ojo le falta el color, usa el mismo.")
-        parpadeo.addRow(fila(self.herramientas["ojo"], self.herramientas["piel"]))
+                                             "Si al otro ojo le falta el color, usa el mismo. Reemplaza los tonos que haya.")
+        self.herramientas["tono"].setToolTip("Para una piel con sombra o luz de un lado: cada clic suma el color de ese lugar, "
+                                             "y el párpado pasa de uno a otro.")
+        parpadeo.addRow(self.herramientas["ojo"])
+        parpadeo.addRow(fila(self.herramientas["piel"], self.herramientas["tono"]))
         parpadeo.addRow(self.estado_ojo)
+        self.controles_ojo = {}
+        parpadeo.addRow("Línea", self._deslizador("trazo", 0.3, 2, 0.05, "%", self.controles_ojo, self._mover_ojo))
         parpadeo.addRow("Momento", self._deslizador("parpadeo_momento", 0, 10, 0.05, " s"))
         parpadeo.addRow("Cuánto dura", self._deslizador("parpadeo_dura", 0.1, 1, 0.02, " s"))
 
@@ -168,7 +185,7 @@ class PestanaRespirar(PestanaBase):
     def _cambiar_pagina(self) -> None:
         # En Parpadeo se marcan ojos; al salir, un clic no debe seguir marcándolos.
         en_ojos = self.paginas.tabText(self.paginas.currentIndex()) == "Parpadeo"
-        if en_ojos != (self.herramienta in ("ojo", "piel")):
+        if en_ojos != (self.herramienta in DE_OJOS):
             viendo = self.animacion.isChecked()
             self._elegir_herramienta("ojo" if en_ojos else "pincel")
             self.animacion.setChecked(viendo)
@@ -238,6 +255,7 @@ class PestanaRespirar(PestanaBase):
             self.controles["duracion"] = (barra, texto, 0.1, unidad)
         controles = [(m, c, v) for c, v in self.controles.items()]
         controles += [(m.general, c, v) for c, v in self.controles_general.items()]
+        controles += [(self.estado.ojos[self.ojo.currentIndex()], c, v) for c, v in self.controles_ojo.items()]
         if m.natural:
             nombre = "Natural" if m == movimiento_natural(m) else "Personalizado"
         else:
@@ -292,7 +310,8 @@ class PestanaRespirar(PestanaBase):
         self.herramientas[clave].setChecked(True)
         self.vista.cambiar_modo(herramienta={"pincel": "pincel", "poligono": "poligono", "ojo": "ojos",
                                              "lineas": "lineas"}.get(clave, "puntos"),
-                                ver_zonas=clave not in ("ojo", "piel", "lineas"), marcas=[])
+                                ver_zonas=clave not in (*DE_OJOS, "lineas"),
+                                ver_tonos=clave in DE_OJOS, marcas=[])
         self.editar.setChecked(True)
         self.estado_ojo.setText(self._guia_ojo())
 
@@ -307,6 +326,38 @@ class PestanaRespirar(PestanaBase):
         if self.original is not None:
             self._pintar("personaje", np.zeros_like(self.estado.zonas["personaje"]))
 
+    def _quitar_huecos(self) -> None:
+        figura = self.estado.zonas["personaje"]
+        huecos = huecos_del_fondo(self.vista.imagen)
+        if huecos is None:
+            self.resultado.setText("El fondo no es de un solo color. Quita los huecos con el pincel o el polígono.")
+        elif not (huecos & (figura > 0)).any():
+            self.resultado.setText("No se encontraron huecos del color del fondo dentro del personaje.")
+        else:
+            self.editar.setChecked(True)
+            # Solo se quitan los huecos: lo demás puede tener retoques.
+            self._pintar("personaje", np.where(huecos, 0, figura).astype(np.uint8))
+
+    def _afinar(self) -> None:
+        figura = self.estado.zonas["personaje"]
+        if self.tarea or not figura.any():
+            self.resultado.setText("Primero pinta al personaje, aunque sea a grandes rasgos.")
+            return
+        self.editar.setChecked(True)
+        imagen, (a, _) = self.vista.imagen, ancho_de_cara(self.estado.zonas.get(CARA), figura)
+
+        def trabajo(progreso, cancelado):
+            progreso(0.3, "Ajustando el borde")
+            return afinar_borde(imagen, figura, a)
+
+        def listo(fina):
+            if np.array_equal(fina, figura):
+                self.resultado.setText("El borde quedó igual: no se distingue mejor por el color.")
+            else:
+                self._pintar("personaje", fina)
+
+        self._iniciar(trabajo, listo)
+
     def _guia_ojo(self) -> str:
         """El paso que sigue para el ojo elegido."""
         n = self.ojo.currentIndex()
@@ -318,6 +369,8 @@ class PestanaRespirar(PestanaBase):
             return f"Clic {hechas + 1} de 4: {MARCAS_OJO[hechas]}. Acerca con la rueda del mouse."
         if not ojo.piel:
             return "Falta el color: pulsa «Color de piel» y haz clic en la piel, cerca del ojo."
+        if self.herramienta == "tono" and len(ojo.tonos) < 2:
+            return "Haz clic en la piel cerca del ojo, donde cambie el color. Con dos o más tonos, el párpado pasa de uno a otro."
         guia = "Listo. Arrastra los puntos para corregir. Blanco: pestaña de arriba. Amarillo: donde cierra."
         if not otro.completo:
             guia += f" Falta el ojo {2 - n}: por ahora solo parpadea este."
@@ -332,6 +385,14 @@ class PestanaRespirar(PestanaBase):
         piel = self.estado.ojos[self.ojo.currentIndex()].piel
         self._elegir_herramienta("ojo")
         self._cambiar_ojo(Ojo(piel=piel))
+
+    def _mover_ojo(self, **campos) -> None:
+        """Un control del ojo elegido. Los cambios seguidos se deshacen de una vez."""
+        n, ojos = self.ojo.currentIndex(), list(self.estado.ojos)
+        nuevo = replace(ojos[n], **campos)
+        if nuevo != ojos[n]:
+            ojos[n] = nuevo
+            self._poner_estado(replace(self.estado, ojos=tuple(ojos)))
 
     def _cambiar_ojo(self, ojo: Ojo) -> None:
         n, ojos = self.ojo.currentIndex(), list(self.estado.ojos)
@@ -348,12 +409,18 @@ class PestanaRespirar(PestanaBase):
 
     def _marcar_punto(self, x: float, y: float) -> None:
         ojo = self.estado.ojos[self.ojo.currentIndex()]
-        if self.herramienta == "piel":
+        if self.herramienta in ("piel", "tono"):
             alto, ancho = self.vista.imagen.shape[:2]
             px, py = int(x * ancho), int(y * alto)
             # Promedia un cuadro chico para no tomar justo un píxel raro.
             cerca = self.vista.imagen[max(0, py - 1):py + 2, max(0, px - 1):px + 2, :3]
-            self._cambiar_ojo(replace(ojo, piel=tuple(int(c) for c in cerca.reshape(-1, 3).mean(0).round())))
+            color = tuple(int(c) for c in cerca.reshape(-1, 3).mean(0).round())
+            tono = (x, y, *color)
+            if self.herramienta == "piel":
+                # Queda también como primer tono, para que el siguiente se mezcle con este.
+                self._cambiar_ojo(replace(ojo, piel=color, tonos=(tono,)))
+            else:
+                self._cambiar_ojo(replace(ojo, piel=ojo.piel or color, tonos=(*ojo.tonos, tono)))
             return
         # Con el ojo ya marcado, un clic suelto no lo deforma: solo se arrastran sus puntos.
         if ojo.marcado:
@@ -361,7 +428,8 @@ class PestanaRespirar(PestanaBase):
         self.vista.marcas = [*self.vista.marcas, (x, y)]
         if len(self.vista.marcas) == len(MARCAS_OJO):
             marcas, self.vista.marcas = self.vista.marcas, []
-            self._cambiar_ojo(ojo_de_marcas(*marcas, ojo.piel))
+            nuevo = ojo_de_marcas(*marcas)
+            self._cambiar_ojo(replace(ojo, abierto=nuevo.abierto, cerrado=nuevo.cerrado))
         else:
             self.vista.update()
             self.estado_ojo.setText(self._guia_ojo())
@@ -512,11 +580,11 @@ class PestanaRespirar(PestanaBase):
             self.vista.animar(None)
 
     def _marcas(self):
-        """Lo que obliga a preparar de nuevo la animación. La fuerza y el retraso no."""
-        return id(self.estado.zonas), id(self.estado.ojos)
+        """Lo que obliga a preparar de nuevo la animación. La fuerza, el retraso y los ojos no."""
+        return id(self.estado.zonas)
 
     def _animar(self) -> None:
-        """Muestra la animación. Solo la prepara de nuevo si cambiaron las zonas o los ojos."""
+        """Muestra la animación. Solo la prepara de nuevo si cambiaron las zonas."""
         if self.original is None or self.tarea:
             return
         estado, marcas = self.estado, self._marcas()
@@ -525,13 +593,16 @@ class PestanaRespirar(PestanaBase):
             vista = max(1, min(ancho, int((PIXELES_VISTA * ancho / alto) ** 0.5)))
 
             def listo(animador):
-                self._animador, self._preparado = animador, marcas
+                self._animador, self._preparado, self._ojos_puestos = animador, marcas, estado.ojos
                 self._preparado_con = estado  # lo mantiene vivo, para que sus id sigan siendo únicos
                 if self.animacion.isChecked():
                     self._reproducir()
 
             self._iniciar(lambda progreso, _: estado.animador(self.original, vista), listo)
         else:
+            if self.estado.ojos != self._ojos_puestos:
+                self._animador.poner_ojos(self.estado.ojos)
+                self._ojos_puestos = self.estado.ojos
             self._reproducir()
 
     def _aviso(self) -> str:
@@ -583,12 +654,14 @@ class PestanaRespirar(PestanaBase):
             return estado.animador(original, vista).animar(estado.movimiento, progreso, cancelado)
 
         def fuente(ancho_final, progreso, cancelado):
-            return estado.versiones(original, ancho_final, progreso, cancelado)
+            # Con la misma imagen abierta se usa lo último editado, sin tener que enviarla de nuevo.
+            actual = self.estado if self.original is original else estado
+            return actual.versiones(original, ancho_final, progreso, cancelado)
 
         self._iniciar(trabajo, lambda clip: self.enviar.emit(
-            clip, f"{self.ruta.stem}_respira", (ancho, alto), fuente, estado.recuadros_ojos))
+            clip, f"{self.ruta.stem}_respira", (ancho, alto), fuente))
 
     def _activar(self) -> None:
         super()._activar()
-        for control in (self.boton_enviar, self.animacion, self.vaciar):
+        for control in (self.boton_enviar, self.animacion, self.vaciar, self.huecos, self.afinar):
             control.setEnabled(self.original is not None)

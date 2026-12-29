@@ -4,28 +4,40 @@ from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
-from ..motor.errores import Cancelado, ErrorShowcase, NecesitaPermiso
+from ..motor.errores import Cancelado, ErrorShowcase
 
 
 class Tarea(QThread):
     progreso = Signal(float, str)
     lista = Signal(object)
     fallo = Signal(str)
-    permiso = Signal(str)  # hay que preguntar antes de bajar más la calidad
+    pregunta = Signal(object)  # opciones para que la persona elija una
 
     def __init__(self, trabajo, padre=None):
         """`trabajo` recibe (progreso, cancelado) y devuelve el resultado."""
         super().__init__(padre)
         self._trabajo = trabajo
         self.cancelado = Event()
+        self._respondida, self._respuesta = Event(), None
+
+    def preguntar(self, opciones):
+        """La llama el trabajo: espera, sin congelar la ventana, a que se elija una opción."""
+        self._respondida.clear()
+        self.pregunta.emit(opciones)
+        while not self._respondida.wait(0.1):
+            if self.cancelado.is_set():
+                raise Cancelado()
+        return self._respuesta
+
+    def responder(self, respuesta) -> None:
+        self._respuesta = respuesta
+        self._respondida.set()
 
     def run(self):
         try:
             resultado = self._trabajo(self.progreso.emit, self.cancelado)
             if self.cancelado.is_set():
                 raise Cancelado()
-        except NecesitaPermiso as aviso:
-            self.permiso.emit(str(aviso))
         except ErrorShowcase as error:
             self.fallo.emit(str(error))
         except MemoryError:

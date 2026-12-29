@@ -238,3 +238,48 @@ def rellenar_fondo(rgb: np.ndarray, personaje: np.ndarray, margen: int, orilla: 
     interior = cv2.erode(personaje, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (lado, lado)))
     franja = np.where((tapado > 0) & (interior == 0), 255, 0).astype(np.uint8)
     return cv2.inpaint(fondo, franja, 3, cv2.INPAINT_TELEA)
+
+
+# --- Ayudas que se aprietan a propósito. El resultado se corrige con el pincel ---
+
+def huecos_del_fondo(imagen: np.ndarray) -> np.ndarray | None:
+    """Fondo encerrado por la figura, como el que queda entre un brazo y el cuerpo. None si el fondo no es liso.
+
+    Se distingue de una prenda del mismo color en que no tiene ni una sombra: es exactamente el fondo.
+    """
+    if tiene_transparencia(imagen):
+        return np.zeros(imagen.shape[:2], bool)  # ahí los huecos ya vienen transparentes
+    rgb = imagen[..., :3]
+    figura = _fondo_liso(rgb)
+    if figura is None:
+        return None
+    color = np.median(rgb[figura == 0], 0)
+    igual = ((np.abs(rgb.astype(int) - color).max(2) <= 6) & (figura > 0)).astype(np.uint8)
+    cantidad, partes, datos, _ = cv2.connectedComponentsWithStats(igual, connectivity=4)
+    huecos = np.zeros(figura.shape, bool)
+    for i in range(1, cantidad):
+        # Un brillo del ojo es chico, y dentro de una prenda blanca siempre hay algún tono.
+        if datos[i, cv2.CC_STAT_AREA] >= max(30, figura.size * 0.0004):
+            parte = partes == i
+            if rgb[parte].std(0).max() < 1.5:
+                huecos |= parte
+    return huecos
+
+
+def afinar_borde(imagen: np.ndarray, zona: np.ndarray, a: float) -> np.ndarray:
+    """Ajusta el borde de lo ya pintado al dibujo, solo cerca de él. Lo de adentro y lo de afuera se respeta."""
+    if not zona.any() or zona.all():
+        return zona
+    k = max(1.0, max(zona.shape) / LADO_CONTORNO)
+    medida = tuple(max(1, round(v / k)) for v in zona.shape[::-1])
+    chica = cv2.resize(imagen[..., :3], medida, interpolation=cv2.INTER_AREA)
+    z = (cv2.resize(zona, medida, interpolation=cv2.INTER_AREA) >= 128).astype(np.uint8)
+    margen = max(2, round(0.08 * a / k))
+    nucleo = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margen + 1,) * 2)
+    marcas = np.where(z > 0, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
+    marcas[cv2.erode(z, nucleo) > 0] = cv2.GC_FGD
+    marcas[cv2.dilate(z, nucleo) == 0] = cv2.GC_BGD
+    fina = _alisar(_grabcut(chica, marcas, 3)).astype(np.float32)
+    fina = np.where(cv2.resize(fina, zona.shape[::-1], interpolation=cv2.INTER_LINEAR) >= 0.5, 255, 0).astype(np.uint8)
+    # Si el color no alcanza para distinguirlo, vale más lo que pintó la persona.
+    return fina if 0.6 < (fina > 0).sum() / (zona > 0).sum() < 1.6 else zona

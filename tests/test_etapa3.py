@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from steamshowcase.motor.errores import ErrorShowcase
-from steamshowcase.motor.mascara import proponer_personaje, rellenar_fondo
-from steamshowcase.motor.parpadeo import Ojo, cierre
+from steamshowcase.motor.mascara import afinar_borde, huecos_del_fondo, proponer_personaje, rellenar_fondo
+from steamshowcase.motor.parpadeo import Ojo, cierre, ojo_de_marcas
 from steamshowcase.motor.respirar import (BALANCEO, CAPAS_INICIALES, GIRO, PELO, PREAJUSTES, SUBE, Animador, Capa,
                                           General, Movimiento, _sumar)
 
@@ -364,3 +364,73 @@ def test_redibujar_solo_lo_que_cambia_da_lo_mismo(tipo, transparente, mitad):
     clip = a.animar(m, mitad=mitad).fotogramas
     entero = np.stack([a.fotograma(i / m.cantidad, m, mitad) for i in range(m.cantidad)])
     assert np.abs(clip.astype(int) - entero).max() <= 1
+
+
+# --- Color y línea del párpado ---
+
+OJO = ojo_de_marcas((.4, .30), (.6, .30), (.5, .27), (.5, .34), (230, 190, 170))
+PIEL = np.full((ALTO, ANCHO, 4), (230, 190, 170, 255), np.uint8)
+
+
+def cerrado(*ojos):
+    """La imagen lisa con esos ojos cerrados del todo."""
+    a = Animador(PIEL, np.full((ALTO, ANCHO), 255, np.uint8), {}, ojos, capas=())
+    return a.fotograma(1.18 / 4, Movimiento(duracion=4, capas=(), parpadeo=True, parpadeo_momento=1.0, parpadeo_dura=0.4)).astype(int)
+
+
+def test_los_tonos_cambian_el_parpado_a_lo_ancho():
+    f = cerrado(replace(OJO, tonos=((.4, .25, 200, 0, 0), (.6, .25, 0, 0, 200))))
+    assert f[128, 132, 0] > f[128, 132, 2] and f[128, 168, 0] < f[128, 168, 2]
+    # Con una sola muestra es un color plano, como siempre.
+    assert np.array_equal(cerrado(replace(OJO, tonos=((.4, .25, *OJO.piel),))), cerrado(OJO))
+
+
+def test_una_linea_mas_fina_no_deja_ver_la_pestana_original():
+    imagen = PIEL.copy()
+    puntos = np.rint(np.array(OJO.abierto) * (ANCHO, ALTO)).astype(np.int32)
+    lienzo = np.ascontiguousarray(imagen[..., :3])
+    cv2.polylines(lienzo, [puntos], False, (20, 20, 20), 4)
+    imagen[..., :3] = lienzo
+    m = Movimiento(duracion=4, capas=(), parpadeo=True, parpadeo_momento=1.0, parpadeo_dura=0.4)
+    oscuros = {}
+    for trazo in (0.3, 1.0):
+        a = Animador(imagen, np.full((ALTO, ANCHO), 255, np.uint8), {}, (replace(OJO, trazo=trazo),), capas=())
+        f = a.fotograma(1.18 / 4, m)
+        oscuros[trazo] = (f[..., 0] < 110)
+    arriba = np.s_[100:round(.31 * ALTO), 135:165]  # donde estaba la pestaña, lejos de las esquinas
+    assert not oscuros[0.3][arriba].any() and oscuros[0.3].sum() < 0.6 * oscuros[1.0].sum()
+
+
+def test_cambiar_un_ojo_da_lo_mismo_que_preparar_todo_de_nuevo():
+    m = Movimiento(parpadeo=True, parpadeo_momento=1.0, parpadeo_dura=0.4)
+    a = Animador(muneco(), PERSONAJE, ZONAS, (OJO,))
+    otro = replace(OJO, piel=(10, 200, 30), trazo=0.5)
+    a.poner_ojos((otro, Ojo()))
+    nuevo = Animador(muneco(), PERSONAJE, ZONAS, (otro,))
+    t = 1.18 / m.duracion
+    assert np.array_equal(a.fotograma(t, m), nuevo.fotograma(t, m))
+    assert not np.array_equal(a.fotograma(t, m), Animador(muneco(), PERSONAJE, ZONAS, (OJO,)).fotograma(t, m))
+
+
+# --- Ayudas para seleccionar ---
+
+def test_los_huecos_se_encuentran_y_la_ropa_blanca_se_respeta():
+    imagen = np.full((300, 300, 4), 255, np.uint8)
+    imagen[50:280, 60:240, :3] = 90
+    imagen[100:160, 80:120, :3] = 255  # hueco entre el brazo y el cuerpo
+    imagen[190:250, 150:210, :3] = np.random.default_rng(1).integers(246, 256, (60, 60, 3), np.uint8)  # camiseta con sus tonos
+    huecos = huecos_del_fondo(imagen)
+    assert huecos[102:158, 82:118].all() and huecos[192:248, 152:208].mean() < 0.05
+    assert not huecos[:45].any()  # lo de afuera no es un hueco
+    ruido = np.random.default_rng(2).integers(0, 255, (80, 80, 4), np.uint8)
+    ruido[..., 3] = 255
+    assert huecos_del_fondo(ruido) is None
+    assert not huecos_del_fondo(muneco(transparente=True)).any()
+
+
+def test_afinar_corrige_el_borde_y_nada_mas():
+    pintada = cv2.dilate(PERSONAJE, np.ones((9, 9), np.uint8))
+    fina = afinar_borde(muneco(), pintada, 100)
+    assert (fina != PERSONAJE).sum() < 0.3 * (pintada != PERSONAJE).sum()
+    vacia = np.zeros_like(PERSONAJE)
+    assert afinar_borde(muneco(), vacia, 100) is vacia

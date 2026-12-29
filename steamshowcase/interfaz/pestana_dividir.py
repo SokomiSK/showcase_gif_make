@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-                               QLineEdit, QMessageBox, QPushButton, QSpinBox)
+                               QLineEdit, QPushButton, QSpinBox)
 
 from ..motor.config import BYTES_POR_MB, Config
 from ..motor.dividir import llenar
@@ -29,7 +29,6 @@ class PestanaDividir(PestanaBase):
         self.ruta: Path | None = None  # archivo de origen, si lo hay
         self.clip: Clip | None = None  # animación recibida de otra pestaña, en tamaño de vista previa
         self.fuente = None  # prepara un generador de clips por FPS para la exportación
-        self.ojos = ()
         self._final = None  # última animación final y con qué medidas se hizo
         self.titulo = ""
         self.al_recibir = None  # aviso único para quien espera la animación
@@ -209,7 +208,7 @@ class PestanaDividir(PestanaBase):
     def limpiar(self) -> None:
         """Deja la pestaña como recién abierta."""
         self.medidas, self.titulo, self.ruta, self.clip = (770, 770), "", None, None
-        self.fuente, self.ojos, self._final = None, (), None
+        self.fuente = self._final = None
         self.nombre.setText("Ningún archivo abierto")
         self.vista.poner_clip(None, self.medidas)
         self._empezar_historial(self._inicial(next(iter(self.config.expositores))))
@@ -218,13 +217,13 @@ class PestanaDividir(PestanaBase):
 
     def _abrir(self, vista: Clip, medidas, titulo: str, texto: str, estado) -> None:
         self.medidas, self.titulo, self.ruta, self.clip = medidas, titulo, None, None
-        self.fuente, self.ojos, self._final = None, (), None
+        self.fuente = self._final = None
         self.nombre.setText(f"{texto} ({medidas[0]}x{medidas[1]} px)")
         self.vista.poner_clip(vista, medidas)
         self._empezar_historial(self._sin_margenes(estado) if estado else self._inicial(self.estado.expositor))
         self.resultado.clear()
 
-    def recibir(self, clip: Clip, titulo: str, medidas, fuente, ojos, estado: AjustesDividir | None = None) -> None:
+    def recibir(self, clip: Clip, titulo: str, medidas, fuente, estado: AjustesDividir | None = None) -> None:
         """Toma el resultado de otra pestaña, sin pasar por un archivo.
 
         `clip` es para verlo. Al exportar, `fuente` lo dibuja de nuevo en el tamaño exacto.
@@ -243,7 +242,7 @@ class PestanaDividir(PestanaBase):
 
         def listo(vista):
             self._abrir(vista, (ancho, alto), titulo, titulo, estado)
-            self.clip, self.fuente, self.ojos = vista, fuente, ojos
+            self.clip, self.fuente = vista, fuente
             self.nombre.setToolTip("")
             self._activar()
             if self.al_recibir:
@@ -252,24 +251,17 @@ class PestanaDividir(PestanaBase):
 
         self._iniciar(trabajo, listo)
 
-    def _version_final(self, ancho: int, fps: int, generar) -> Clip:
-        """Dibuja la animación recibida, o repite la última si no cambió el tamaño."""
-        if not self._final or self._final[0] != (ancho, fps):
+    def _version_final(self, clave, fps: int, generar) -> Clip:
+        """Dibuja la animación recibida, o repite la última si no cambió nada."""
+        if not self._final or self._final[0] != (clave, fps):
             self._final = None  # suelta la anterior antes de pedir memoria para la nueva
-            self._final = (ancho, fps), generar(fps)
+            self._final = (clave, fps), generar(fps)
         return self._final[1]
 
-    def _pedir_permiso(self, aviso: str) -> None:
-        pregunta = f"{aviso}\n\n¿Bajar más los FPS y los colores? Se va a notar en la calidad."
-        if QMessageBox.question(self, "Ajustar al límite", pregunta) == QMessageBox.StandardButton.Yes:
-            self._despues = lambda: self._exportar(True, permitir_menos=True)
-        else:
-            self._mostrar_fallo(f"{aviso} No se guardó nada. Acorta la animación o reduce su altura.")
-
-    def _exportar(self, ajustar: bool, permitir_menos=False) -> None:
+    def _exportar(self, ajustar: bool) -> None:
         estado, medidas = self.estado, self.medidas
         ruta, recibido, titulo = self.ruta, self.clip, self.titulo
-        ancho, ojos = estado.corte(self.config).ancho_imagen, self.ojos
+        ancho = estado.corte(self.config).ancho_imagen
         texto = self.carpeta.text().strip()
         if not texto:
             self._mostrar_fallo("Elige una carpeta de salida.")
@@ -277,12 +269,14 @@ class PestanaDividir(PestanaBase):
 
         def trabajo(progreso, cancelado):
             progreso(0.01, "Leyendo el archivo")
-            otros_fps = None
+            otros_fps, ojos = None, ()
             if recibido is not None:
                 generar = self.fuente(ancho, progreso, cancelado)
-                clip = self._version_final(ancho, estado.fps or recibido.fps, generar)
+                # Los ajustes van en la clave: si se editó la respiración, hay que dibujar de nuevo.
+                clave, ojos = (ancho, generar.ajustes), generar.ajustes.recuadros_ojos
+                clip = self._version_final(clave, estado.fps or generar.ajustes.movimiento.fps, generar)
                 if ajustar:
-                    otros_fps = lambda fps: self._version_final(ancho, fps, generar)
+                    otros_fps = lambda fps: self._version_final(clave, fps, generar)
                 else:
                     del generar
             else:
@@ -290,7 +284,7 @@ class PestanaDividir(PestanaBase):
             return exportar_ajustes(
                 clip, estado, medidas, Path(texto), titulo, self.config, ajustar=ajustar,
                 originales=[ruta] if ruta else [], progreso=progreso, cancelado=cancelado,
-                ojos=ojos, otros_fps=otros_fps, permitir_menos=permitir_menos)
+                ojos=ojos, otros_fps=otros_fps, elegir=self.tarea.preguntar)
 
         self._iniciar(trabajo, lambda informe: self._mostrar_informe(informe, ajustar))
 

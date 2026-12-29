@@ -26,6 +26,9 @@ TRAMADO = "dither=bayer:bayer_scale=3:diff_mode=rectangle"
 FPS_AJUSTE = (25, 20)
 COLORES_AJUSTE = (192, 128)
 COLORES_CON_PERMISO = (96, 64)
+# Otra salida, también con permiso: guardar menos cambios de color. Con esto pueden entrar 20 FPS
+# donde habría que bajar a 10. Es la diferencia, de 0 a 255, que puede quedar sin actualizar.
+TOLERANCIAS = (8, 14)
 ULTIMO_RECURSO = ((10, 128), (10, 64), (10, 32))  # (FPS, colores)
 
 
@@ -33,6 +36,16 @@ ULTIMO_RECURSO = ((10, 128), (10, 64), (10, 32))  # (FPS, colores)
 class Ajustes:
     fps: int
     colores: int = 256
+    tolerancia: int = 0  # cuánto puede cambiar un color sin que se guarde de nuevo
+    grano: bool = True  # sin él, el dibujo se alisa apenas: el grano se mueve con el personaje y pesa
+
+
+@dataclass(frozen=True)
+class Opcion:
+    """Una salida que entra en el peso a cambio de calidad. Los archivos existen mientras se elige."""
+    ajustes: Ajustes
+    rutas: list[Path]
+    peso: int  # de la pieza más pesada, en bytes
 
 
 @dataclass
@@ -91,6 +104,26 @@ def aplanar(fotogramas: np.ndarray) -> np.ndarray:
     return salida
 
 
+def asentar(fotogramas: np.ndarray, tolerancia: int) -> np.ndarray:
+    """Copia donde cada píxel conserva su color hasta que cambia más que `tolerancia`.
+
+    Se compara con lo que ya se muestra, no con el fotograma anterior: así la diferencia no se acumula.
+    """
+    salida = fotogramas.copy()
+    for antes, ahora in zip(salida, salida[1:]):
+        cambio = cv2.absdiff(ahora, antes).max(2) > tolerancia
+        cv2.copyTo(antes, (~cambio).view(np.uint8), ahora)
+    return salida
+
+
+def alisar(fotogramas: np.ndarray) -> np.ndarray:
+    """Copia sin el grano fino. Las líneas del dibujo quedan, porque cambian mucho más que el grano."""
+    salida = np.empty_like(fotogramas)
+    for antes, destino in zip(fotogramas, salida):
+        destino[:] = cv2.bilateralFilter(antes, 5, 14, 1.6)
+    return salida
+
+
 def _guardar_gif(fotogramas: np.ndarray, fps: int, paleta: Path, destino: Path, cancelado) -> None:
     """Recibe fotogramas RGB opacos, así FFmpeg guarda solo lo que cambia."""
     alto, ancho = fotogramas.shape[1:3]
@@ -131,9 +164,13 @@ class _Codificador:
         paleta = self.carpeta / f"paleta_{ajustes.colores}.png"
         if not paleta.exists():
             guardar_png(self._paletas.crear(ajustes.colores), paleta)
-        rutas = [self.carpeta / f"{ajustes.fps}_{ajustes.colores}_{n}.gif"
+        rutas = [self.carpeta / f"{ajustes.fps}_{ajustes.colores}_{ajustes.tolerancia}_{int(ajustes.grano)}_{n}.gif"
                  for n in range(len(self._fotogramas[ajustes.fps]))]
         for fotogramas, ruta in zip(self._fotogramas[ajustes.fps], rutas):
+            if not ajustes.grano:
+                fotogramas = alisar(fotogramas)
+            if ajustes.tolerancia:
+                fotogramas = asentar(fotogramas, ajustes.tolerancia)
             _guardar_gif(fotogramas, ajustes.fps, paleta, ruta, self.cancelado)
         return rutas
 
@@ -148,25 +185,50 @@ def _pasos(fps: int) -> tuple[list[Ajustes], list[Ajustes]]:
     return normales, extra
 
 
-def _crear_gifs(codificador: _Codificador, config, ajustar, permitir_menos, progreso):
+def _crear_gifs(codificador: _Codificador, config, ajustar, elegir, progreso):
     """Devuelve las rutas y los ajustes usados: los primeros de la lista que entran en el peso."""
     normales, extra = _pasos(codificador.fps)
     if not ajustar:
         progreso(0.3, "Creando el GIF")
         return codificador.codificar(normales[0]), normales[0]
-    pasos = normales + (extra if permitir_menos else [])
-    for n, ajustes in enumerate(pasos):
-        progreso(0.1 + 0.8 * n / len(pasos), f"Probando {ajustes.fps} FPS y {ajustes.colores} colores")
-        rutas = codificador.codificar(ajustes)
-        peso = max(r.stat().st_size for r in rutas)
-        if peso <= config.peso_objetivo:
-            return rutas, ajustes
-    detalle = (f"Con {ajustes.fps} FPS y {ajustes.colores} colores pesa {peso / BYTES_POR_MB:.1f} MB, "
-               f"y el objetivo es {config.peso_objetivo / BYTES_POR_MB:g} MB.")
-    if not permitir_menos:
-        raise NecesitaPermiso(detalle)
-    raise ErrorShowcase(f"{detalle} Acorta la animación o reduce su altura "
-                        f"cerca de un {math.ceil(100 * (1 - config.peso_objetivo / peso))} %.")
+    suaves = [Ajustes(normales[-1].fps, tolerancia=t) for t in TOLERANCIAS]
+    lisos = [Ajustes(normales[-1].fps, c, grano=False) for c in (256, COLORES_AJUSTE[-1])]
+    hechos, total = 0, len(normales) + len(suaves) + len(lisos) + len(extra)
+
+    def primera(pasos) -> tuple[Opcion | None, Opcion]:
+        """La primera que entra en el peso, si hay alguna, y la última que se probó."""
+        nonlocal hechos
+        for ajustes in pasos:
+            progreso(0.1 + 0.8 * hechos / total, f"Probando {ajustes.fps} FPS y {ajustes.colores} colores")
+            hechos += 1
+            rutas = codificador.codificar(ajustes)
+            opcion = Opcion(ajustes, rutas, max(r.stat().st_size for r in rutas))
+            if opcion.peso <= config.peso_objetivo:
+                return opcion, opcion
+        return None, opcion
+
+    def detalle(o: Opcion) -> str:
+        return (f"Con {o.ajustes.fps} FPS y {o.ajustes.colores} colores pesa {o.peso / BYTES_POR_MB:.1f} MB, "
+                f"y el objetivo es {config.peso_objetivo / BYTES_POR_MB:g} MB.")
+
+    entra, ultima = primera(normales)
+    if entra:
+        return entra.rutas, entra.ajustes
+    if elegir is None:
+        raise NecesitaPermiso(detalle(ultima))
+    # Lo que sigue se nota: se prepara una salida de cada clase y decide la persona, viéndolas.
+    liso, _ = primera(lisos)
+    suave, _ = primera(suaves)
+    menos, ultima = primera(extra)
+    opciones = [o for o in (liso, suave, menos) if o]
+    if not opciones:
+        raise ErrorShowcase(f"{detalle(ultima)} Acorta la animación o reduce su altura "
+                            f"cerca de un {math.ceil(100 * (1 - config.peso_objetivo / ultima.peso))} %.")
+    progreso(0.9, "Esperando tu elección")
+    elegida = elegir(opciones)
+    if elegida is None:
+        raise ErrorShowcase("No se guardó nada. Acorta la animación o reduce su altura.")
+    return elegida.rutas, elegida.ajustes
 
 
 def _describir(antes: int, despues: Ajustes) -> list[str]:
@@ -175,6 +237,10 @@ def _describir(antes: int, despues: Ajustes) -> list[str]:
         cambios.append(f"FPS: de {antes} a {despues.fps}")
     if despues.colores != 256:
         cambios.append(f"Colores: de 256 a {despues.colores}")
+    if despues.tolerancia:
+        cambios.append("Se omitieron los cambios de color muy leves entre cuadros")
+    if not despues.grano:
+        cambios.append("Se alisó el grano fino del dibujo")
     return cambios
 
 
@@ -186,14 +252,15 @@ def _destinos(carpeta: Path, nombre: str, cantidad: int, extension: str) -> list
 
 def exportar(piezas: list[Clip], expositor: Expositor, carpeta, nombre: str, config: Config,
              *, ajustar=False, mp4: Clip | None = None, zonas=None, originales=(),
-             progreso=_nada, cancelado: Event | None = None, permitir_menos=False,
+             progreso=_nada, cancelado: Event | None = None, elegir=None,
              versiones=None) -> Informe:
     """Crea las piezas, las valida y solo las guarda si no hay problemas.
 
     `zonas` lleva una máscara booleana (o None) por pieza con los colores prioritarios.
     `mp4` es el clip completo que se guarda además como video, sin cortes.
     `originales` son los archivos de entrada, que nunca se sobrescriben.
-    `permitir_menos` deja que el ajuste baje de 20 FPS o de 128 colores.
+    `elegir` recibe las opciones que bajan la calidad y devuelve una, o None para no guardar nada.
+    Sin `elegir`, si hace falta bajarla se avisa con NecesitaPermiso.
     `versiones` devuelve las piezas a otros FPS. Sin eso, se reparten los fotogramas que hay.
     """
     carpeta = Path(carpeta)
@@ -210,7 +277,7 @@ def exportar(piezas: list[Clip], expositor: Expositor, carpeta, nombre: str, con
         cambios, ajustes = [], None
         if animado:
             codificador = _Codificador(piezas, zonas, temporal, cancelado, versiones)
-            rutas, ajustes = _crear_gifs(codificador, config, ajustar, permitir_menos, progreso)
+            rutas, ajustes = _crear_gifs(codificador, config, ajustar, elegir, progreso)
             cambios = _describir(piezas[0].fps, ajustes)
         else:
             rutas = _destinos(temporal, "fija", len(piezas), ".png")

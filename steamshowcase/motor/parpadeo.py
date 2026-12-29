@@ -15,6 +15,8 @@ class Ojo:
     abierto: tuple[tuple[float, float], ...] = ()
     cerrado: tuple[tuple[float, float], ...] = ()
     piel: tuple[int, int, int] | None = None
+    tonos: tuple[tuple[float, float, int, int, int], ...] = ()  # x, y y color de cada muestra de piel tomada a mano
+    trazo: float = 1.0  # grosor de la línea del ojo cerrado
 
     @property
     def completo(self) -> bool:
@@ -93,7 +95,10 @@ class Parpado:
         self.abierto = curva(ojo.abierto, ancho, alto)
         self.cerrado = curva(ojo.cerrado, ancho, alto)
         self.piel = np.array(ojo.piel, np.float32)
+        self.tonos = [(x * ancho, y * alto, np.array(color, np.float32)) for x, y, *color in ojo.tonos]
         self.grosor = max(1.0, np.ptp(self.abierto[:, 0]) * 0.09)
+        # Una línea más fina no achica lo que se tapa: la pestaña original asomaría por arriba.
+        self.linea = max(1.0, self.grosor * ojo.trazo)
         # El color de la pestaña sale de lo más oscuro alrededor del párpado abierto.
         x = np.clip(self.abierto[:, 0].round().astype(int), 0, ancho - 1)
         y = np.clip(self.abierto[:, 1].round().astype(int), 0, alto - 1)
@@ -103,11 +108,26 @@ class Parpado:
         self.pestana = cerca[brillo <= np.percentile(brillo, 15)].mean(0).astype(np.float32)
         # Se trabaja en un recuadro chico alrededor del ojo para que sea rápido.
         todo = np.concatenate([self.abierto, self.cerrado])
-        margen = int(self.grosor * 4) + 3
+        margen = int(max(self.grosor, self.linea) * 4) + 3
         x0, y0 = np.maximum(todo.min(0).astype(int) - margen, 0)
         x1, y1 = todo.max(0).astype(int) + margen
         self._origen = np.array([x0, y0])
         self.cuadro = np.s_[y0:y1, x0:x1]
+        self._color = self._color_de_piel(imagen.shape) if self.tonos else self.piel
+
+    def _color_de_piel(self, forma) -> np.ndarray:
+        """Color del párpado en cada píxel, según las muestras tomadas arriba y abajo del ojo."""
+        ys, xs = (np.arange(s.start, min(s.stop, lado), dtype=np.float32) for s, lado in zip(self.cuadro, forma))
+        linea = lambda x: np.interp(x, self.abierto[:, 0], (self.abierto[:, 1] + self.cerrado[:, 1]) / 2)
+        filas = []
+        for arriba in (True, False):
+            # Cada fila cambia de color a lo ancho, de una muestra a la siguiente.
+            t = sorted((t for t in self.tonos if (t[1] < linea(t[0])) == arriba), key=lambda t: t[0])
+            filas.append(np.stack([np.interp(xs, [q[0] for q in t], [q[2][c] for q in t]) for c in range(3)], 1) if t else None)
+        arriba, abajo = (f if f is not None else otra for f, otra in (filas, filas[::-1]))
+        y0, y1 = self.abierto[:, 1].min(), self.cerrado[:, 1].max()
+        v = np.clip((ys - y0) / max(1, y1 - y0), 0, 1)[:, None, None]
+        return (arriba * (1 - v) + abajo * v).astype(np.float32)
 
     def dibujar(self, capa: np.ndarray, cerrado: float) -> None:
         """Modifica `capa` (RGBA float, multiplicada por su alfa)."""
@@ -124,12 +144,12 @@ class Parpado:
 
         def pestana(mascara, origen):
             # Más gruesa al centro y fina en las puntas, como un trazo de tinta.
-            medio = self.grosor / 2 * np.sin(np.linspace(0.12, np.pi - 0.12, PUNTOS_CURVA)) ** 0.6
+            medio = self.linea / 2 * np.sin(np.linspace(0.12, np.pi - 0.12, PUNTOS_CURVA)) ** 0.6
             medio = np.stack([np.zeros_like(medio), medio], 1)
             trazo = np.concatenate([actual - medio, (actual + medio)[::-1]])
             cv2.fillPoly(mascara, [_enteros(trazo - origen)], 255, cv2.LINE_AA, FINO)
 
-        self._mezclar(capa, piel, self.piel)
+        self._mezclar(capa, piel, self._color)
         self._mezclar(capa, pestana, self.pestana)
 
     def _mezclar(self, capa, dibujar, color) -> None:

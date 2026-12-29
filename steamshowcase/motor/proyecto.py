@@ -62,6 +62,7 @@ class AjustesRespirar:
             # Cada velocidad se dibuja en sus instantes exactos para evitar tirones.
             return preparado.animar(m, progreso, cancelado, mitad=True)
 
+        generar.ajustes = self  # con qué se dibuja: quien exporta puede reconocer si cambió
         return generar
 
     @property
@@ -197,8 +198,16 @@ def _leer_general(datos: dict) -> General:
 
 
 def _leer_ojos(datos) -> tuple[Ojo, ...]:
-    return tuple(Ojo(tuple(map(tuple, o["abierto"])), tuple(map(tuple, o["cerrado"])),
-                     tuple(map(int, o["piel"])) if o.get("piel") else None) for o in datos)
+    # Los proyectos anteriores no traen tonos ni grosor: quedan con un solo color y la línea de siempre.
+    ojos = tuple(Ojo(tuple(map(tuple, o["abierto"])), tuple(map(tuple, o["cerrado"])),
+                     tuple(map(int, o["piel"])) if o.get("piel") else None,
+                     tuple((float(x), float(y), *map(int, color)) for x, y, *color in o.get("tonos", ())),
+                     float(o.get("trazo", 1))) for o in datos)
+    for o in ojos:
+        if not 0.2 <= o.trazo <= 3 or any(len(t) != 5 or not all(-1 <= v <= 2 for v in t[:2])
+                                          or not all(0 <= v <= 255 for v in t[2:]) for t in o.tonos):
+            raise ValueError("color o línea de los ojos fuera de rango")
+    return ojos
 
 
 def _buscar(texto: str, proyecto: Path) -> Path:

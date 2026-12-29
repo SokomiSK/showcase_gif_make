@@ -89,7 +89,7 @@ def crear_tira_alta(ruta: Path) -> Path:
 def dividir_y_exportar(clip: Clip, corte: Corte, carpeta, nombre: str, config: Config, *,
                        prioridad=None, ojos=(), ajustar=False, mp4=False, tira_alta=False,
                        originales=(), progreso=_nada, cancelado=None, otros_fps=None,
-                       permitir_menos=False) -> Informe:
+                       elegir=None) -> Informe:
     """`prioridad` es una zona (x, y, ancho, alto) del lienzo cuyos colores se protegen.
 
     `ojos` son zonas iguales que encontró el programa: si alguna queda fuera, se ignora.
@@ -109,7 +109,7 @@ def dividir_y_exportar(clip: Clip, corte: Corte, carpeta, nombre: str, config: C
     informe = exportar(dividir(lienzo, corte), corte.expositor, carpeta, nombre, config,
                        ajustar=ajustar, mp4=lienzo if mp4 else None, zonas=zonas,
                        originales=originales, progreso=progreso, cancelado=cancelado,
-                       permitir_menos=permitir_menos, versiones=versiones)
+                       elegir=elegir, versiones=versiones)
     if tira_alta and clip.animado:
         gifs = [r for r in informe.rutas if r.suffix == ".gif"]
         informe.rutas += [crear_tira_alta(r) for r in gifs]

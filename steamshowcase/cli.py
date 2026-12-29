@@ -153,26 +153,35 @@ def _mostrar_informe(informe, config) -> None:
         print(f"Guardado: {ruta}")
 
 
+def _elegir(opciones):
+    """Muestra las salidas que bajan la calidad y pregunta cuál guardar."""
+    print("\nCon la calidad normal pasa del peso permitido. Puede quedar así:")
+    for n, o in enumerate(opciones, 1):
+        a = o.ajustes
+        print(f"  {n}. {a.fps} FPS, {a.colores} colores, {o.peso / BYTES_POR_MB:.1f} MB"
+              + (", sin los cambios de color muy leves" if a.tolerancia else "")
+              + ("" if a.grano else ", con el grano alisado"))
+        for ruta in o.rutas:
+            print(f"     Para verla: {ruta}")
+    respuesta = input("¿Cuál se guarda? (número, o Enter para no guardar): ").strip()
+    return opciones[int(respuesta) - 1] if respuesta in map(str, range(1, len(opciones) + 1)) else None
+
+
 def _con_permiso(exportar):
-    """Si hay que bajar de 20 FPS o de 128 colores, pregunta antes de seguir."""
+    """Si hay que bajar la calidad, pregunta antes de guardar."""
     try:
-        return exportar(False)
+        return exportar(_elegir if sys.stdin.isatty() else None)
     except NecesitaPermiso as aviso:
-        if not sys.stdin.isatty():
-            raise ErrorShowcase(f"{aviso} No se bajó más la calidad porque no hay a quién preguntarle.") from None
-        print(f"\n{aviso}")
-        if input("¿Bajar más los FPS y los colores? (s/n): ").strip().lower() not in ("s", "si", "sí"):
-            raise ErrorShowcase("No se guardó nada. Acorta la animación o reduce su altura.") from None
-        return exportar(True)
+        raise ErrorShowcase(f"{aviso} No se bajó más la calidad porque no hay a quién preguntarle.") from None
 
 
 def _exportar_proyecto(args, config) -> int:
     if args.fps or args.prioridad:
         raise ErrorShowcase("Con un proyecto, los FPS y la zona de colores se cambian desde la ventana.")
     proyecto = abrir_proyecto(args.archivo, config)
-    informe = _con_permiso(lambda menos: exportar_proyecto(
+    informe = _con_permiso(lambda elegir: exportar_proyecto(
         proyecto, args.out, config, ajustar=args.ajustar, mp4=args.mp4, progreso=_mostrar_progreso,
-        permitir_menos=menos))
+        elegir=elegir))
     return _cerrar(informe, args, config)
 
 
@@ -183,10 +192,10 @@ def _exportar(args, config) -> int:
     alto = args.alto or alto_proporcional(*medir(args.archivo), corte.ancho_imagen)
     corte = replace(corte, alto=alto)
     clip = cargar(args.archivo, config.fps_permitidos, corte.ancho_imagen, args.fps)
-    informe = _con_permiso(lambda menos: dividir_y_exportar(
+    informe = _con_permiso(lambda elegir: dividir_y_exportar(
         clip, corte, args.out, f"{args.archivo.stem}_{expositor.clave}", config,
         prioridad=args.prioridad, ajustar=args.ajustar, mp4=args.mp4, tira_alta=args.tira_alta,
-        originales=[args.archivo], progreso=_mostrar_progreso, permitir_menos=menos))
+        originales=[args.archivo], progreso=_mostrar_progreso, elegir=elegir))
     codigo = _cerrar(informe, args, config)
     if not codigo and (args.mp4 or args.tira_alta) and not clip.animado:
         print("La imagen es fija: el MP4 y la tira alta solo se crean con animaciones.")

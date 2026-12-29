@@ -199,3 +199,28 @@ def test_las_zonas_corregidas_son_de_una_sola_imagen(ejemplo, tmp_path):
     assert leidas.movimiento.general == General() and leidas.ojos == ejemplo.respirar.ojos
     guardar_png(np.full((300, 200, 4), 200, np.uint8), tmp_path / "otra.png")
     assert leer_zonas(tmp_path / "otra.png") is None
+
+
+def test_los_tonos_y_la_linea_se_guardan_y_los_proyectos_viejos_abren_igual(ejemplo, tmp_path):
+    ojo = replace(ejemplo.respirar.ojos[0], tonos=((.4, .2, 1, 2, 3), (.6, .2, 4, 5, 6)), trazo=0.6)
+    ejemplo.respirar = replace(ejemplo.respirar, ojos=(ojo, Ojo()))
+    ruta = tmp_path / "p.json"
+    guardar_proyecto(ejemplo, ruta)
+    assert abrir_proyecto(ruta, CONFIG).respirar.ojos[0] == ojo
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    for o in datos["respirar"]["ojos"]:
+        del o["tonos"], o["trazo"]
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    assert abrir_proyecto(ruta, CONFIG).respirar.ojos[0] == replace(ojo, tonos=(), trazo=1.0)
+
+
+@pytest.mark.parametrize("campos", [{"tonos": [[.4, .2, 1, 2]]}, {"tonos": [[.4, .2, 1, 2, 300]]}, {"tonos": [[9, .2, 1, 2, 3]]},
+                                    {"tonos": 5}, {"trazo": 0}, {"trazo": "x"}])
+def test_un_ojo_danado_avisa(ejemplo, tmp_path, campos):
+    ruta = tmp_path / "p.json"
+    guardar_proyecto(ejemplo, ruta)
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    datos["respirar"]["ojos"][0].update(campos)
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    with pytest.raises(ErrorShowcase, match="dañado"):
+        abrir_proyecto(ruta, CONFIG)

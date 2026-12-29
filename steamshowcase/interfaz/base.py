@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QGroupBox, QHBoxLayo
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
                                QVBoxLayout, QWidget)
 
+from .comparar import Comparacion
 from .historial import Historial
 from .tema import ERROR
 from .tareas import Tarea
@@ -161,13 +162,21 @@ class PestanaBase(QWidget):
         self.tarea.progreso.connect(self._avanzar)
         self.tarea.lista.connect(al_terminar)
         self.tarea.fallo.connect(self._mostrar_fallo)
-        self.tarea.permiso.connect(self._pedir_permiso)
+        self.tarea.pregunta.connect(self._comparar)
         self.tarea.finished.connect(self._terminar)
         self._activar()
         self.tarea.start()
 
-    def _pedir_permiso(self, aviso: str) -> None:
-        """Solo la exportación pregunta: lo define su pestaña."""
+    def _comparar(self, opciones) -> None:
+        """Muestra las salidas posibles y le pasa la elegida a la tarea, que está esperando."""
+        elegida = None
+        try:
+            ventana = Comparacion(opciones, self)
+            ventana.exec()
+            elegida = ventana.elegida
+            ventana.deleteLater()
+        finally:
+            self.tarea.responder(elegida)  # pase lo que pase: sin respuesta esperaría para siempre
 
     def _avanzar(self, fraccion: float, texto: str) -> None:
         self.barra.setValue(round(fraccion * 100))

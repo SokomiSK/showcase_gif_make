@@ -1,11 +1,13 @@
 """Lienzo para marcar zonas sobre la imagen y ver la animación."""
+from dataclasses import replace
+
 import cv2
 import numpy as np
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
-from ..motor.parpadeo import Ojo, curva
+from ..motor.parpadeo import curva
 from . import tema
 from .vista_previa import FONDO, MARGEN
 
@@ -44,6 +46,7 @@ class Lienzo(QWidget):
         self.tamano = 40  # diámetro del pincel, en píxeles de la imagen
         self.ojos, self.ojo_activo = (), 0
         self.ver_zonas = True  # al marcar ojos se ocultan, para ver el dibujo y sus colores
+        self.ver_tonos = False  # las muestras de piel del ojo elegido
         self.marcas = []  # clics del ojo que se está marcando
         self._agarrado = None  # ojo y punto que se arrastran
         self.lineas = []  # las tres de la cara: cada una, dos puntos
@@ -192,6 +195,13 @@ class Lienzo(QWidget):
                         p.drawPolyline(linea)
                 if self.herramienta == "ojos" and n == self.ojo_activo:
                     self._dibujar_puntos(p, puntos, color)
+            if n == self.ojo_activo and self.ver_tonos:
+                # Dónde se tomó cada color, relleno con ese color.
+                for x, y, *color in ojo.tonos:
+                    p.setPen(QPen(QColor("#ffffff"), 2))
+                    p.setBrush(QColor(*color))
+                    p.drawEllipse(self._a_pantalla(x, y), 6, 6)
+                p.setBrush(Qt.BrushStyle.NoBrush)
         self._dibujar_puntos(p, self.marcas, "#ffffff")
 
     def _dibujar_puntos(self, p: QPainter, puntos, color: str) -> None:
@@ -226,7 +236,7 @@ class Lienzo(QWidget):
         # Las esquinas son de los dos párpados: se mueven juntas.
         lineas = [tuple(nuevo if q == viejo else q for q in linea) for linea in (ojo.abierto, ojo.cerrado)]
         ojos = list(self.ojos)
-        ojos[self.ojo_activo] = Ojo(*lineas, ojo.piel)
+        ojos[self.ojo_activo] = replace(ojo, abierto=lineas[0], cerrado=lineas[1])
         self.ojos = tuple(ojos)
 
     def _empezar_linea(self, lugar: QPointF) -> None:

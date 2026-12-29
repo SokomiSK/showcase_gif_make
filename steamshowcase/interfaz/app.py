@@ -42,10 +42,10 @@ class Ventana(QMainWindow):
         nombre = f"{self.proyecto.stem} - " if self.proyecto else ""
         self.setWindowTitle(f"{nombre}Showcase GIFs Maker")
 
-    def _recibir_en_dividir(self, clip, nombre, medidas, fuente, ojos) -> None:
+    def _recibir_en_dividir(self, clip, nombre, medidas, fuente) -> None:
         encuadre, self._encuadre = self._encuadre, None
         self.pestanas.setCurrentWidget(self.dividir)
-        self.dividir.recibir(clip, nombre, medidas, fuente, ojos, encuadre)
+        self.dividir.recibir(clip, nombre, medidas, fuente, encuadre)
 
     # --- Proyecto ---
 

@@ -163,11 +163,16 @@ class Animador:
             fondo = rellenar_fondo(imagen[..., :3], self._figura, margen, max(2, round(0.03 * self.a)))
             self._fondo = np.dstack([fondo, np.full((alto, ancho), 255)]).astype(np.float32)
         self._capa = np.dstack([imagen[..., :3] * alfa[..., None], alfa * 255]).astype(np.float32)
-        self._parpados = [Parpado(o, imagen) for o in ojos if o.completo]
+        self._imagen = imagen
+        self.poner_ojos(ojos)
         self._mapa_y, self._mapa_x = np.mgrid[:alto, :ancho].astype(np.float32)
         self._rgb = imagen[..., :3]
         self._direccion = {}
         self._preparar_campos(capas, zonas)
+
+    def poner_ojos(self, ojos: tuple[Ojo, ...]) -> None:
+        """Cambiar un ojo no obliga a preparar todo lo demás."""
+        self._parpados = [Parpado(o, self._imagen) for o in ojos if o.completo]
 
     def _nucleo(self, lado: int) -> np.ndarray:
         """Núcleo cuadrado que mide `lado` píxeles cuando la cara mide 100."""
